@@ -272,6 +272,38 @@ describe('fs', () => {
     await BlueBirdPromise.all([fs.rmdir(src), fs.rmdir(dest)]);
   });
 
+  it('copyDir() - preserves a link to a directory without traversing it', async () => {
+    const src = join(tmpDir, 'linked-src');
+    const dest = join(tmpDir, 'linked-dest');
+    const target = join(tmpDir, 'target');
+    const path = join('nested', 'link');
+    await fs.writeFile(join(target, 'test.txt'), 'linked');
+    await fs.mkdirs(join(src, 'nested'));
+    fs.symlinkSync(target, join(src, path), process.platform === 'win32' ? 'junction' : 'dir');
+
+    const files = await fs.copyDir(src, dest);
+    files.should.eql([path]);
+    fs.lstatSync(join(dest, path)).isSymbolicLink().should.be.true;
+    (await fs.readFile(join(dest, path, 'test.txt'))).should.eql('linked');
+    (await fs.copyDir(src, dest)).should.eql([path]);
+  });
+
+  it('copyDir() - does not replace an existing file with a directory link', async () => {
+    const src = join(tmpDir, 'conflicting-src');
+    const dest = join(tmpDir, 'conflicting-dest');
+    await fs.mkdirs(src);
+    await fs.writeFile(join(dest, 'link'), 'keep');
+    fs.symlinkSync(src, join(src, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    try {
+      await fs.copyDir(src, dest);
+      should.fail();
+    } catch (err) {
+      err.code.should.eql('EEXIST');
+    }
+    (await fs.readFile(join(dest, 'link'))).should.eql('keep');
+  });
+
   it('copyDir() - src is required', async () => {
     try {
       // @ts-expect-error

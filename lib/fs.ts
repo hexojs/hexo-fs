@@ -1,7 +1,7 @@
 import type { Dirent, WriteFileOptions } from 'fs';
 import chokidar, { ChokidarOptions } from 'chokidar';
 import BlueBirdPromise from 'bluebird';
-import { dirname, join, extname, basename } from 'path';
+import { dirname, join, extname, basename, isAbsolute } from 'path';
 import { escapeRegExp } from 'hexo-util';
 import { promisify } from 'util';
 import fs from 'graceful-fs';
@@ -12,6 +12,8 @@ const promisifyReaddir = promisify(fs.readdir);
 const promisifyReadFile = promisify(fs.readFile);
 const promisifyWriteFile = promisify(fs.writeFile);
 const promisifyCopyFile = promisify(fs.copyFile);
+const promisifyReadlink = promisify(fs.readlink);
+const promisifySymlink = promisify(fs.symlink);
 const promisifyAppendFile = promisify(fs.appendFile);
 const promisifyUnlink = promisify(fs.unlink);
 const promisifyRmdir = promisify(fs.rmdir);
@@ -148,6 +150,19 @@ function _readAndFilterDirSync(path: string, options?: ReadDirOptions) {
     .filter(ignoreFilesRegex(ignorePattern));
 }
 
+async function copyDirectoryLink(src: string, dest: string) {
+  const target = await promisifyReadlink(src);
+  await checkParent(dest);
+  const type = process.platform === 'win32' && isAbsolute(target) ? 'junction' : 'dir';
+  try {
+    await promisifySymlink(target, dest, type);
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
+    const existing = await promisifyReadlink(dest).catch(() => null);
+    if (existing !== target) throw err;
+  }
+}
+
 async function _copyDirWalker(
   src: string, dest: string, results: string[], parent: string,
   options: ReadDirOptions) {
@@ -160,6 +175,11 @@ async function _copyDirWalker(
       return _copyDirWalker(childSrc, childDest, results, currentPath, options);
     }
     results.push(currentPath);
+    if (item.isSymbolicLink()) {
+      return stat(childSrc).then(info => info.isDirectory()
+        ? copyDirectoryLink(childSrc, childDest)
+        : copyFile(childSrc, childDest, 0));
+    }
     return copyFile(childSrc, childDest, 0);
   });
 }
